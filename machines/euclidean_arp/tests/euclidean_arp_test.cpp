@@ -5,7 +5,7 @@
 #include <string>
 #include "harness.hpp"
 // The SDK's own enum editor: what one encoder detent does to a stored control word.
-#include <opxy/../../platform/opxy-1.2.1/player_controls.hpp>
+#include <opxy/parameters/EnumStepper.hpp>
 
 enum { R2T, R4, R4T, R8, R8T, R16, R16T, R32, R32T };
 static const u32 kRateSteps[arp::kRates] = {320, 240, 160, 120, 80, 60, 40, 30, 20};
@@ -227,7 +227,7 @@ static void rates_and_event_drains() {
         Host shown;
         shown.configure(i, arp::Up, 1, 50, 1, 1, 0, 100);
         player::Display d = {};
-        arp::display(shown.state, shown.controls, d);
+        render_page(shown.state, shown.controls, d);
         require(std::strcmp(d.values[0], names[i]) == 0);
     }
     Host shortest;
@@ -553,7 +553,7 @@ static void screen() {
     Host h;
     h.configure(R16, arp::UpDown, 3, 55, 8, 3, 0, 25, true);
     player::Display d = {};
-    arp::display(h.state, h.controls, d);
+    render_page(h.state, h.controls, d);
     const char* const expected[8] = {"1/16", "up/dn", "3", "55%", "8", "3", "0", "25%*"};
     for (u32 i = 0; i < 8; ++i) {
         require(terminated(d.values[i], sizeof d.values[i]));
@@ -566,7 +566,7 @@ static void screen() {
     h.press(61);
     for (u32 i = 0; i < 60 * 3 + 1; ++i) h.step();
     player::Display on = {};
-    arp::display(h.state, h.controls, on);
+    render_page(h.state, h.controls, on);
     require(h.state.step == 3 && std::strcmp(on.text, "C#5") == 0);  // 61, then 73 going up
     require((on.lit & 0xffffu) == d.lit);
     require(((on.lit >> 16) & 0xfu) == (1u << 3));         // tick 3 within its quadrant
@@ -576,7 +576,7 @@ static void screen() {
     for (u32 step = 0; step < 16; ++step) {
         h.state.step = step;
         player::Display shown = {};
-        arp::display(h.state, h.controls, shown);
+        render_page(h.state, h.controls, shown);
         u32 visible = 0, slot = 0;
         for (u32 r = 0; r < 4; ++r)
             for (u32 q = 0; q < 4; ++q)
@@ -587,18 +587,29 @@ static void screen() {
     Host extremes;
     extremes.configure(R4, arp::Chord, 4, 100, 16, 16, 15, 95, true);
     player::Display wide = {};
-    arp::display(extremes.state, extremes.controls, wide);
+    render_page(extremes.state, extremes.controls, wide);
     require(std::strcmp(wide.values[7], "95%*") == 0 && std::strcmp(wide.values[3], "100%") == 0);
     require(std::strcmp(wide.text, "16/16") == 0 && (wide.lit & 0xffffu) == 0xffffu);
     extremes.configure(R4, arp::Up, 1, 10, 1, 0, 0, 0);
     player::Display low = {};
-    arp::display(extremes.state, extremes.controls, low);
+    render_page(extremes.state, extremes.controls, low);
     require(std::strcmp(low.values[7], "0%") == 0 && low.lit == 0 && std::strcmp(low.text, "0/1") == 0);
     arp::State low_note = {};
     low_note.active = 1; low_note.has_note = 1; low_note.shown_pitch = 0;
     player::Display bottom = {};
-    arp::display(low_note, extremes.controls, bottom);
+    render_page(low_note, extremes.controls, bottom);
     require(std::strcmp(bottom.text, "C-1") == 0);
+    low_note.shown_pitch = 60;
+    render_page(low_note, extremes.controls, bottom);
+    require(std::strcmp(bottom.text, "C4") == 0);
+    low_note.shown_pitch = 127;
+    render_page(low_note, extremes.controls, bottom);
+    require(std::strcmp(bottom.text, "G9") == 0);
+
+    extremes.configure(R4, arp::Chord, 4, 10, 2, 16, 15, 0);
+    player::Display clamped = {};
+    render_page(extremes.state, extremes.controls, clamped);
+    require(std::strcmp(clamped.values[5], "2") == 0 && std::strcmp(clamped.values[6], "1") == 0);
 }
 
 // ---- STYLE in saved projects ----
@@ -607,7 +618,7 @@ static std::string style_caption(i32 word) {
     Host h;
     h.controls.value[1] = word;
     player::Display d = {};
-    arp::display(h.state, h.controls, d);
+    render_page(h.state, h.controls, d);
     return d.values[1];
 }
 
@@ -621,7 +632,7 @@ static std::string shown(std::string label) {
 }
 
 static i32 turn(i32 word, i32 detents) {
-    return opxy::platform::player_enum_turn(word, arp::kStyles, detents);
+    return opxy::parameters::EnumStepper::turn(word, arp::kStyles, detents);
 }
 
 static i32 centre(u32 choice, u32 choices) {
@@ -632,7 +643,7 @@ static i32 centre(u32 choice, u32 choices) {
 // STYLE's labels in definition.json, in knob order.
 static std::vector<std::string> definition_styles() {
     std::string path = __FILE__;
-    path = path.substr(0, path.rfind('/')) + "/../definition.json";
+    path = path.substr(0, path.find_last_of("/\\")) + "/../definition.json";
     std::ifstream file(path);
     require(file.good());
     std::stringstream text;
@@ -641,8 +652,12 @@ static std::vector<std::string> definition_styles() {
     const size_t style = s.find("\"id\": \"style\"");
     const size_t open = s.find('[', style), close = s.find(']', open);
     std::vector<std::string> out;
-    for (size_t q = s.find('"', open); q < close; q = s.find('"', s.find('"', q + 1) + 1))
-        out.push_back(s.substr(q + 1, s.find('"', q + 1) - q - 1));
+    require(style != std::string::npos && open != std::string::npos && close != std::string::npos);
+    for (size_t q = s.find("\"label\"", open); q < close; q = s.find("\"label\"", q + 1)) {
+        const size_t start = s.find('"', s.find(':', q) + 1), end = s.find('"', start + 1);
+        require(start < end && end < close);
+        out.push_back(s.substr(start + 1, end - start - 1));
+    }
     return out;
 }
 
@@ -695,10 +710,37 @@ static void saved_styles() {
     require(arp::read_params(fresh.controls).style == arp::Up);
 }
 
+// The v1 player used the upper 15 bits of a positive word for each choice.
+static void control_boundaries() {
+    const u32 counts[] = {9, 20, 4, 19, 16, 17, 16, 41};
+    for (u32 slot = 0; slot < 8; ++slot) {
+        const u32 count = counts[slot];
+        require(arp::params::kTable[slot].count == count);
+        for (u32 i = 1; i < count; ++i) {
+            const i32 edge = static_cast<i32>(((i * 32768 + count - 1) / count) << 16);
+            for (i32 word : {edge - 1, edge}) {
+                Host h;
+                h.controls.value[slot] = word;
+                const arp::params::Values v{h.controls.value};
+                const u32 choices[] = {static_cast<u32>(v.rate()), static_cast<u32>(v.style()),
+                                       static_cast<u32>(v.octave()), static_cast<u32>(v.gate()),
+                                       static_cast<u32>(v.steps()), static_cast<u32>(v.hits()),
+                                       static_cast<u32>(v.rotate()), static_cast<u32>(v.chance())};
+                const u32 expected = word == edge ? i : i - 1;
+                require(choices[slot] == expected);
+                const i32 turn = word == edge ? -1 : 1;
+                require(opxy::parameters::EnumStepper::turn(word, count, turn) ==
+                        centre(word == edge ? i - 1 : i, count));
+            }
+        }
+    }
+}
+
 int main() {
     static_assert(sizeof(arp::State) <= player::state_bytes, "State fits the SDK's area");
     euclid();
     parameters_clamp();
+    control_boundaries();
     first_note_is_prompt();
     chord_sets_the_first_note();
     step_sequenced_chord();

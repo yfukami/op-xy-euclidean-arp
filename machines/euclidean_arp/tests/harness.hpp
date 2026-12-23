@@ -13,6 +13,15 @@ using opxy::u32;
 namespace arp = euclid_arp;
 namespace player = opxy::player;
 
+// The standard player page fills the captions before the display callback.
+inline void render_page(const arp::State& state, const player::Controls& controls, player::Display& page) {
+    for (u32 i = 0; i < arp::params::kTable.kCount; ++i) {
+        require(opxy::parameters::caption(arp::params::kTable[i], controls.value[i],
+                                          page.values[i], sizeof page.values[i]));
+    }
+    arp::display(state, controls, page);
+}
+
 struct Event {
     u32 time, pitch, velocity;
     bool on;
@@ -83,7 +92,7 @@ struct Host {
         player::Update change;
         u32 i = 0;
         for (; i < 8 && arp::update(state, controls, change); ++i) {
-            require(change.mode == player::Replace);
+            require(change.mode == player::UpdateMode::Replace);
             require(change.plan.count >= 1 && change.plan.count <= 8);  // an empty Replace would end the root for good
             store(change.root, change.plan, true);
         }

@@ -1,6 +1,6 @@
 # Euclidean Arp
 
-An Open-XY note player for the OP-XY (OS 1.2.1). It arpeggiates held keys through a Euclidean rhythm and shows the pattern on a 16-slot ring. It targets SDK 1.16, the first version that gives players a two-page header.
+An Open-XY note player for the OP-XY (OS 1.2.1). It arpeggiates held keys through a Euclidean rhythm and shows the pattern on a 16-slot ring. This branch targets Open-XY SDK 2 on `staging`.
 
 ## Controls
 

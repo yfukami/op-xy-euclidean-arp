@@ -6,8 +6,10 @@
 //   because an empty Replace would release the root for good;
 // - update() is drained before every player step and after every press and
 //   release, so press and release mark their drain and the others are the clock.
-#include <opxy/divide.hpp>
-#include <opxy/player.hpp>
+#include <opxy/math/Divide.hpp>
+#include <opxy/player/Player.hpp>
+#include <opxy/text/TextBuilder.hpp>
+#include <opxy_generated/euclid_arp/parameters.hpp>
 
 namespace euclid_arp {
 using opxy::i32;
@@ -99,19 +101,19 @@ inline u32 style_slot(u32 pattern) {
 }
 
 inline Params read_params(const Controls& c) {
-    using opxy::player::choice;
+    const params::Values values{c.value};
     // Nine choices, so that projects saved with 1/4, 1/8, 1/16 and 1/32 keep them.
     static const u16 rates[kRates] = {320, 240, 160, 120, 80, 60, 40, 30, 20};
     Params p;
-    p.rate = rates[choice(c.value[0], kRates)];
-    p.style = kStyleOrder[choice(c.value[1], kStyles)];
-    p.octaves = 1 + choice(c.value[2], kOctaves);
-    p.gate = 10 + 5 * choice(c.value[3], 19);
-    p.steps = 1 + choice(c.value[4], kMaxSteps);
-    p.hits = smaller(choice(c.value[5], kMaxSteps + 1), p.steps);
-    p.rotate = smaller(choice(c.value[6], kMaxSteps), p.steps - 1);
+    p.rate = rates[static_cast<u32>(values.rate())];
+    p.style = kStyleOrder[static_cast<u32>(values.style())];
+    p.octaves = 1 + static_cast<u32>(values.octave());
+    p.gate = 10 + 5 * static_cast<u32>(values.gate());
+    p.steps = 1 + static_cast<u32>(values.steps());
+    p.hits = smaller(static_cast<u32>(values.hits()), p.steps);
+    p.rotate = smaller(static_cast<u32>(values.rotate()), p.steps - 1);
     // 0..100%, then on past 100% down through 95*..0*, which keep each loop's first hit.
-    const u32 amount = choice(c.value[7], 41);
+    const u32 amount = static_cast<u32>(values.chance());
     p.keep_first = amount > 20;
     p.chance = 5 * (p.keep_first ? 40 - amount : amount);
     return p;
@@ -485,7 +487,7 @@ bool update(State& s, const Controls& c, Update& change) {
         s.draining = 0;
         return false;
     }
-    change.mode = opxy::player::Replace;
+    change.mode = opxy::player::UpdateMode::Replace;
     change.plan.count = 1;
     if (s.off_mask) {
         const u32 slot = lowest_bit(s.off_mask);
@@ -519,65 +521,42 @@ bool update(State& s, const Controls& c, Update& change) {
 // Stock reset and all-notes-off: stock has already silenced every record.
 void reset(State& s) { __builtin_memset(&s, 0, sizeof s); }
 
-inline void append(char* out, u32 size, u32& at, const char* text) {
-    while (*text && at + 1 < size) out[at++] = *text++;
-    out[at] = 0;
-}
-
-inline void append_number(char* out, u32 size, u32& at, u32 value) {
-    char digits[4] = {0, 0, 0, 0};
-    u32 count = 0;
-    if (value >= 100) digits[count++] = static_cast<char>('0' + divide(value, 100));
-    if (value >= 10) digits[count++] = static_cast<char>('0' + modulo(divide(value, 10), 10));
-    digits[count] = static_cast<char>('0' + modulo(value, 10));
-    append(out, size, at, digits);
-}
-
-inline void show_number(char (&out)[8], u32 value, const char* suffix) {
-    u32 at = 0;
-    append_number(out, sizeof out, at, value);
-    append(out, sizeof out, at, suffix);
+// The header has less than 60 px per value. Keep a final minus sign in STU- and STD-.
+inline void compact_label(char (&label)[8]) {
+    for (u32 i = 0; i + 1 < sizeof label && label[i]; ++i) {
+        if (label[i] >= 'A' && label[i] <= 'Z') label[i] += 'a' - 'A';
+        if (label[i] == '-' && label[i + 1]) label[i] = '/';
+    }
 }
 
 void display(const State& s, const Controls& c, Display& d) {
-    static const char rates[kRates][6] = {"1/2t", "1/4", "1/4t", "1/8", "1/8t", "1/16", "1/16t", "1/32", "1/32t"};
-    // Lower case: a header value has under 60 px, and "CHORD" or "DOWN" would reach the next title.
-    static const char styles[kPatterns][6] = {"off", "up", "down", "up/dn", "dn/up", "u/d+", "d/u+", "order", "conv",
-                                              "divrg", "pinky", "thmb", "stu+", "stu-", "std-", "std+", "shuf", "rand",
-                                              "drunk", "chord", "chd/1"};
-    static const char notes[12][3] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    using opxy::text::TextBuilder;
     const Params p = read_params(c);
-    u32 at = 0;
-    append(d.values[0], sizeof d.values[0], at, rates[opxy::player::choice(c.value[0], kRates)]);
-    at = 0;
-    append(d.values[1], sizeof d.values[1], at, styles[p.style]);
-    show_number(d.values[2], p.octaves, "");
-    show_number(d.values[3], p.gate, "%");
-    show_number(d.values[4], p.steps, "");
-    show_number(d.values[5], p.hits, "");
-    show_number(d.values[6], p.rotate, "");
-    show_number(d.values[7], p.chance, p.keep_first ? "%*" : "%");
+    compact_label(d.values[0]);
+    compact_label(d.values[1]);
+    TextBuilder(d.values[3]).appendInteger(p.gate).append("%");
+    // The number of steps limits both hits and rotation.
+    TextBuilder(d.values[5]).appendInteger(p.hits);
+    TextBuilder(d.values[6]).appendInteger(p.rotate);
+    TextBuilder(d.values[7]).appendInteger(p.chance).append(p.keep_first ? "%*" : "%");
 
     // Dots 0..15 are hits. Dots 16..19 each draw a tick in all four quadrants,
     // and dots 20..23 cover a quadrant's ticks, leaving the one playhead tick.
     for (u32 i = 0; i < p.steps; ++i)
         if (is_hit(i, p.steps, p.hits, p.rotate)) d.lit |= 1u << i;
-    at = 0;
     if (s.active) {
         const u32 head = s.step & (kMaxSteps - 1);
         d.lit |= 1u << (16 + (head & 3));
         for (u32 quadrant = 0; quadrant < 4; ++quadrant)
             if (quadrant != head >> 2) d.lit |= 1u << (20 + quadrant);
     }
+    TextBuilder text(d.text);
     if (s.active && s.has_note) {
+        static const char notes[12][3] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         const u32 octave = divide(s.shown_pitch, 12);
-        append(d.text, sizeof d.text, at, notes[s.shown_pitch - 12 * octave]);
-        if (octave) append_number(d.text, sizeof d.text, at, octave - 1);
-        else append(d.text, sizeof d.text, at, "-1");
+        text.append(notes[s.shown_pitch - 12 * octave]).appendInteger(static_cast<i32>(octave) - 1);
     } else {
-        append_number(d.text, sizeof d.text, at, p.hits);
-        append(d.text, sizeof d.text, at, "/");
-        append_number(d.text, sizeof d.text, at, p.steps);
+        text.appendInteger(p.hits).append("/").appendInteger(p.steps);
     }
 }
 }  // namespace euclid_arp
